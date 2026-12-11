@@ -111,7 +111,7 @@ class AppTheme {
           color: p.lightOnSurface,
         ),
         bodyMedium: GoogleFonts.dmSans(
-          fontSize: 13,
+          fontSize: 14,
           height: 1.45,
           fontWeight: FontWeight.w500,
           color: p.lightOnSurface.withValues(alpha: 0.82),
@@ -149,7 +149,7 @@ class AppTheme {
         elevation: 0,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(28),
+          borderRadius: BorderRadius.circular(20),
           side: BorderSide(color: p.lightOnSurface.withValues(alpha: 0.05)),
         ),
       ),
@@ -253,7 +253,7 @@ class AppTheme {
               color: p.darkOnSurface,
             ),
             bodyMedium: GoogleFonts.dmSans(
-              fontSize: 13,
+              fontSize: 14,
               height: 1.45,
               fontWeight: FontWeight.w500,
               color: p.darkOnSurface,
@@ -291,7 +291,7 @@ class AppTheme {
         elevation: 0,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(28),
+          borderRadius: BorderRadius.circular(20),
           side: BorderSide(color: p.darkOnSurface.withValues(alpha: 0.08)),
         ),
       ),

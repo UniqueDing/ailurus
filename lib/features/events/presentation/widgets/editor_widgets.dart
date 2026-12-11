@@ -3,6 +3,7 @@ import 'package:ailurus/features/events/domain/event_models.dart';
 import 'package:ailurus/features/events/domain/occurrence_calculator.dart';
 import 'package:ailurus/features/settings/data/caldav_sync_service.dart';
 import 'package:ailurus/l10n/app_texts.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:lunar/lunar.dart';
@@ -41,7 +42,9 @@ class DateSelectors extends StatelessWidget {
         ),
         ...List<DropdownMenuItem<int?>>.generate(121, (int index) {
           final int year = DateTime.now().year + 20 - index;
-          final String yearLabel = calendarType == CalendarType.chineseLunar
+          // Web renderers may lack glyphs for the sexagenary year name.
+          final String yearLabel =
+              calendarType == CalendarType.chineseLunar && !kIsWeb
               ? (AppTexts.isZh(context)
                     ? '$year（${LunarYear.fromYear(year).getGanZhi()}年）'
                     : '$year (${LunarYear.fromYear(year).getGanZhi()})')
@@ -88,6 +91,18 @@ class DateSelectors extends StatelessWidget {
 
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
+        if (constraints.maxWidth < 360 &&
+            MediaQuery.textScalerOf(context).scale(1) > 1.3) {
+          return Column(
+            children: <Widget>[
+              yearField,
+              const SizedBox(height: 12),
+              monthField,
+              const SizedBox(height: 12),
+              dayField,
+            ],
+          );
+        }
         if (constraints.maxWidth < 560) {
           return Column(
             children: <Widget>[
@@ -212,9 +227,8 @@ class ReminderSelector extends StatelessWidget {
           initialValue: selectedTime,
           builder: (FormFieldState<String> field) {
             final TimeOfDay time = _parseTime(selectedTime);
-            final String displayTime = MaterialLocalizations.of(
-              context,
-            ).formatTimeOfDay(time, alwaysUse24HourFormat: true);
+            final String displayTime = MaterialLocalizations.of(context)
+                .formatTimeOfDay(time, alwaysUse24HourFormat: true);
 
             return InkWell(
               borderRadius: BorderRadius.circular(18),
@@ -224,9 +238,8 @@ class ReminderSelector extends StatelessWidget {
                   initialTime: time,
                   builder: (BuildContext context, Widget? child) {
                     return MediaQuery(
-                      data: MediaQuery.of(context).copyWith(
-                        alwaysUse24HourFormat: true,
-                      ),
+                      data: MediaQuery.of(context)
+                          .copyWith(alwaysUse24HourFormat: true),
                       child: child!,
                     );
                   },
@@ -447,14 +460,18 @@ class DropdownField<T> extends StatelessWidget {
       builder: (BuildContext context, BoxConstraints constraints) {
         return SizedBox(
           width: constraints.maxWidth,
-          child: DropdownButtonFormField<T>(
-            initialValue: value,
-            items: items,
-            isExpanded: true,
-            menuMaxHeight: 320,
-            borderRadius: BorderRadius.circular(18),
-            decoration: InputDecoration(labelText: label),
-            onChanged: onChanged,
+          // Avoid the default directional menu margins that widen the popup.
+          child: ButtonTheme.fromButtonThemeData(
+            data: ButtonTheme.of(context).copyWith(alignedDropdown: true),
+            child: DropdownButtonFormField<T>(
+              initialValue: value,
+              items: items,
+              isExpanded: true,
+              menuMaxHeight: 320,
+              borderRadius: BorderRadius.circular(18),
+              decoration: InputDecoration(labelText: label),
+              onChanged: onChanged,
+            ),
           ),
         );
       },
@@ -629,9 +646,8 @@ class _PreviewCardState extends State<PreviewCard> {
     final List<Widget> timeChildren = <Widget>[
       if (occurrence != null) ...<Widget>[
         Text(
-          DateFormat.yMMMd(
-            Localizations.localeOf(context).toString(),
-          ).format(occurrence.nextDate),
+          DateFormat.yMMMd(Localizations.localeOf(context).toString())
+              .format(occurrence.nextDate),
           style: theme.textTheme.titleLarge,
         ),
         const SizedBox(height: 6),
@@ -739,9 +755,8 @@ class _PreviewCardState extends State<PreviewCard> {
         ),
         if (occurrence != null) ...<Widget>[
           Text(
-            DateFormat.yMMMd(
-              Localizations.localeOf(context).toString(),
-            ).format(occurrence.nextDate),
+            DateFormat.yMMMd(Localizations.localeOf(context).toString())
+                .format(occurrence.nextDate),
             style: theme.textTheme.titleLarge,
           ),
           const SizedBox(height: 6),
@@ -974,14 +989,10 @@ class PreviewRail extends StatelessWidget {
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
     return Container(
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(32),
-        gradient: LinearGradient(
-          colors: <Color>[colorScheme.primary, colorScheme.secondary],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
+        borderRadius: BorderRadius.circular(24),
+        color: colorScheme.primaryContainer.withValues(alpha: 0.35),
       ),
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(16),
       child: SizedBox.expand(
         child: PreviewCard(
           record: record,

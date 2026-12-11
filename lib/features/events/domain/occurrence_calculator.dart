@@ -36,6 +36,31 @@ class OccurrenceCalculator {
     );
   }
 
+  /// Lunar occurrences in the local civil date interval [start, end).
+  /// The previous lunar year is included because it can end in January.
+  List<DateTime> lunarDatesBetween(
+    EventRecord record,
+    DateTime start,
+    DateTime end,
+  ) {
+    if (record.calendarType != CalendarType.chineseLunar) {
+      throw ArgumentError.value(record.calendarType, 'record.calendarType');
+    }
+    final DateTime first = DateTime(start.year, start.month, start.day);
+    final DateTime limit = DateTime(end.year, end.month, end.day);
+    final Set<DateTime> dates = <DateTime>{};
+    for (final DateTime candidate in _lunarCandidates(
+      record,
+      first.year - 1,
+      limit.year,
+    )) {
+      if (!candidate.isBefore(first) && candidate.isBefore(limit)) {
+        dates.add(candidate);
+      }
+    }
+    return dates.toList()..sort();
+  }
+
   DateTime _nextGregorian(EventRecord record, DateTime anchor) {
     for (int year = anchor.year; year <= anchor.year + 120; year++) {
       final DateTime? candidate = _resolveGregorianForYear(record, year);
@@ -47,14 +72,28 @@ class OccurrenceCalculator {
   }
 
   DateTime _nextLunar(EventRecord record, DateTime anchor) {
-    for (int year = anchor.year; year <= anchor.year + 120; year++) {
-      final DateTime? candidate = _resolveLunarForYear(record, year);
-      if (candidate != null && !candidate.isBefore(anchor)) {
+    for (final DateTime candidate in _lunarCandidates(
+      record,
+      anchor.year - 1,
+      anchor.year + 120,
+    )) {
+      if (!candidate.isBefore(anchor)) {
         return candidate;
       }
     }
 
     throw InvalidLunarDateException(record.id);
+  }
+
+  Iterable<DateTime> _lunarCandidates(
+    EventRecord record,
+    int firstYear,
+    int lastYear,
+  ) sync* {
+    for (int year = firstYear; year <= lastYear; year++) {
+      final DateTime? candidate = _resolveLunarForYear(record, year);
+      if (candidate != null) yield candidate;
+    }
   }
 
   DateTime _safeDate(int year, int month, int day) {

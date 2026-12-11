@@ -8,12 +8,88 @@ class AppTexts {
       AppLocalizations.of(context)!;
 
   static bool isZh(BuildContext context) {
-    return Localizations.localeOf(
-      context,
-    ).languageCode.toLowerCase().startsWith('zh');
+    return Localizations.localeOf(context).languageCode
+        .toLowerCase()
+        .startsWith('zh');
   }
 
+  static String androidCalendarTitle(BuildContext context) =>
+      _l10n(context).androidCalendarTitle;
+  static String androidCalendarDescription(BuildContext context) =>
+      _l10n(context).androidCalendarDescription;
+  static String androidCalendarOff(BuildContext context) =>
+      _l10n(context).androidCalendarOff;
+  static String androidCalendarSelected(BuildContext context) =>
+      _l10n(context).androidCalendarSelected;
+  static String androidCalendarChoose(BuildContext context) =>
+      _l10n(context).androidCalendarChoose;
+  static String androidCalendarDisable(BuildContext context) =>
+      _l10n(context).androidCalendarDisable;
+  static String androidCalendarPermission(BuildContext context) =>
+      _l10n(context).androidCalendarPermission;
+  static String androidCalendarEmpty(BuildContext context) =>
+      _l10n(context).androidCalendarEmpty;
+  static String androidCalendarSharing(BuildContext context) =>
+      _l10n(context).androidCalendarSharing;
+  static String androidCalendarSettingsError(BuildContext context) =>
+      _l10n(context).androidCalendarSettingsError;
+  static String androidCalendarInUse(BuildContext context) =>
+      _l10n(context).androidCalendarInUse;
+  static String androidCalendarSaveWarning(BuildContext context) =>
+      _l10n(context).androidCalendarSaveWarning;
+  static String androidCalendarDeleteWarning(BuildContext context) =>
+      _l10n(context).androidCalendarDeleteWarning;
+
+  static String androidCalendarStatusUnknown(BuildContext context) =>
+      _l10n(context).androidCalendarStatusUnknown;
+  static String androidCalendarRetryStatus(BuildContext context) =>
+      _l10n(context).androidCalendarRetryStatus;
+  static String androidCalendarPending(BuildContext context, int count) =>
+      _l10n(context).androidCalendarPending(count);
+  static String androidCalendarPendingSafe(BuildContext context) =>
+      _l10n(context).androidCalendarPendingSafe;
+  static String androidCalendarPendingSelect(BuildContext context) =>
+      _l10n(context).androidCalendarPendingSelect;
+  static String androidCalendarRetryPending(BuildContext context) =>
+      _l10n(context).androidCalendarRetryPending;
+  static String androidCalendarRetryDone(BuildContext context) =>
+      _l10n(context).androidCalendarRetryDone;
+  static String androidCalendarRetryRemaining(BuildContext context) =>
+      _l10n(context).androidCalendarRetryRemaining;
+  static String androidCalendarRetryFailed(BuildContext context) =>
+      _l10n(context).androidCalendarRetryFailed;
+  static String androidCalendarReminderHint(BuildContext context) =>
+      _l10n(context).androidCalendarReminderHint;
+  static String androidCalendarNoReminders(BuildContext context) =>
+      _l10n(context).androidCalendarNoReminders;
+  static String androidCalendarReminderLimit(BuildContext context) =>
+      _l10n(context).androidCalendarReminderLimit;
+  static String androidCalendarRemindersUnsupported(BuildContext context) =>
+      _l10n(context).androidCalendarRemindersUnsupported;
+  static String androidCalendarInvalidReminderTime(BuildContext context) =>
+      _l10n(context).androidCalendarInvalidReminderTime;
+  static String androidCalendarSavePermission(BuildContext context) =>
+      _l10n(context).androidCalendarSavePermission;
+  static String androidCalendarDeleteOff(BuildContext context) =>
+      _l10n(context).androidCalendarDeleteOff;
+
+  static String homeUpcoming(BuildContext context) =>
+      _l10n(context).homeUpcoming;
+  static String homeEventTypes(BuildContext context) =>
+      _l10n(context).homeEventTypes;
+  static String homeThisMonth(BuildContext context) =>
+      _l10n(context).homeThisMonth;
+  static String homeNextYear(BuildContext context) =>
+      _l10n(context).homeNextYear;
+
+  static String homeViewAll(BuildContext context) => _l10n(context).homeViewAll;
+  static String homeAll(BuildContext context) => _l10n(context).homeAll;
+
   static String appTitle(BuildContext context) => _l10n(context).appTitle;
+  static String eventSaveFailed(BuildContext context) =>
+      _l10n(context).eventSaveFailed;
+  static String eventDeleteFailed(BuildContext context) =>
+      _l10n(context).eventDeleteFailed;
   static String settings(BuildContext context) => _l10n(context).settings;
   static String caldav(BuildContext context) => _l10n(context).caldav;
   static String birthday(BuildContext context) => _l10n(context).birthday;

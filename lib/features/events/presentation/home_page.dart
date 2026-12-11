@@ -1,10 +1,13 @@
 import 'dart:math';
 
+import 'package:ailurus/app/theme/app_theme.dart';
 import 'package:ailurus/core/calendar/calendar_type.dart';
+import 'package:ailurus/features/events/application/android_calendar.dart';
 import 'package:ailurus/features/events/application/providers.dart';
 import 'package:ailurus/features/events/domain/event_models.dart';
 import 'package:ailurus/features/settings/application/sync_settings_controller.dart';
 import 'package:ailurus/l10n/app_texts.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -18,11 +21,40 @@ class HomePage extends ConsumerStatefulWidget {
   ConsumerState<HomePage> createState() => _HomePageState();
 }
 
+enum _HomeFilter { upcoming, favorites, pinned, birthday, anniversary }
+
+String _filterLabel(BuildContext context, _HomeFilter filter) =>
+    switch (filter) {
+      _HomeFilter.upcoming => AppTexts.homeUpcoming(context),
+      _HomeFilter.favorites => AppTexts.favorite(context),
+      _HomeFilter.pinned => AppTexts.pinned(context),
+      _HomeFilter.birthday => AppTexts.birthday(context),
+      _HomeFilter.anniversary => AppTexts.anniversary(context),
+    };
+
+String _desktopFilterLabel(BuildContext context, _HomeFilter filter) =>
+    filter == _HomeFilter.upcoming
+    ? AppTexts.homeAll(context)
+    : _filterLabel(context, filter);
+
+bool _matchesFilter(EventOccurrence item, _HomeFilter filter) =>
+    switch (filter) {
+      _HomeFilter.upcoming => true,
+      _HomeFilter.favorites => item.record.isFavorite,
+      _HomeFilter.pinned => item.record.isPinned,
+      _HomeFilter.birthday => item.record.type == EventType.birthday,
+      _HomeFilter.anniversary => item.record.type == EventType.anniversary,
+    };
+
 class _HomePageState extends ConsumerState<HomePage> {
   late final int _sloganIndex;
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
-  bool _favoritesOnly = false;
+  final FocusNode _desktopSearchFocusNode = FocusNode();
+  _HomeFilter _filter = _HomeFilter.upcoming;
+  _HomeFilter _mobileScope = _HomeFilter.upcoming;
+  int _mobileCategoryIndex = 0;
+  final PageController _mobilePages = PageController();
   bool _searchExpanded = false;
 
   @override
@@ -38,18 +70,20 @@ class _HomePageState extends ConsumerState<HomePage> {
 
   @override
   void dispose() {
+    _mobilePages.dispose();
     _searchFocusNode.dispose();
+    _desktopSearchFocusNode.dispose();
     _searchController.dispose();
     super.dispose();
   }
 
   void _toggleSearch() {
-    setState(() {
-      _searchExpanded = !_searchExpanded;
-      if (!_searchExpanded) {
-        _searchFocusNode.unfocus();
-      }
-    });
+    final bool next = !_searchExpanded;
+    if (!next) {
+      _searchFocusNode.unfocus();
+      _searchController.clear();
+    }
+    setState(() => _searchExpanded = next);
     if (_searchExpanded) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
@@ -65,33 +99,95 @@ class _HomePageState extends ConsumerState<HomePage> {
       sortedOccurrencesProvider,
     );
     final SyncUiState syncUiState = ref.watch(syncSettingsProvider);
-    final bool wide = MediaQuery.sizeOf(context).width >= 980;
     final ThemeData theme = Theme.of(context);
-    final ColorScheme colorScheme = theme.colorScheme;
-    final bool isDark = theme.brightness == Brightness.dark;
+    final bool defaultLight =
+        theme.brightness == Brightness.light &&
+        syncUiState.settings.colorPalette == AppColorPalette.material;
+    final ColorScheme colorScheme = defaultLight
+        ? theme.colorScheme.copyWith(
+            primary: const Color(0xFF0068D9),
+            onPrimary: Colors.white,
+            primaryContainer: const Color(0xFFDCEBFF),
+            onPrimaryContainer: const Color(0xFF123E74),
+            surface: Colors.white,
+            onSurface: const Color(0xFF1D1D1F),
+          )
+        : theme.colorScheme;
+    final ThemeData homeTheme = theme.copyWith(
+      colorScheme: colorScheme,
+      textTheme: ThemeData(brightness: theme.brightness).textTheme.apply(
+        bodyColor: colorScheme.onSurface,
+        displayColor: colorScheme.onSurface,
+      ),
+      scaffoldBackgroundColor: defaultLight
+          ? const Color(0xFFF2F2F7)
+          : theme.scaffoldBackgroundColor,
+      cardTheme: defaultLight
+          ? theme.cardTheme.copyWith(color: Colors.white)
+          : theme.cardTheme,
+      floatingActionButtonTheme: defaultLight
+          ? theme.floatingActionButtonTheme.copyWith(
+              backgroundColor: colorScheme.primary,
+              foregroundColor: colorScheme.onPrimary,
+            )
+          : theme.floatingActionButtonTheme,
+    );
 
-    return Scaffold(
-      appBar: AppBar(
-        title: _searchExpanded
-            ? TextField(
-                controller: _searchController,
-                focusNode: _searchFocusNode,
-                textInputAction: TextInputAction.search,
-                decoration: InputDecoration(
-                  hintText: AppTexts.searchHint(context),
-                  border: InputBorder.none,
-                  isDense: true,
-                ),
-              )
-            : Text(AppTexts.appTitle(context)),
-        actions: <Widget>[
-          IconButton(
-            onPressed: _toggleSearch,
-            icon: Icon(
-              _searchExpanded ? Icons.close_rounded : Icons.search_rounded,
+    final bool wide =
+        MediaQuery.sizeOf(context).width >= 900 &&
+        MediaQuery.textScalerOf(context).scale(1) <= 1.2;
+    final actionStyle = IconButton.styleFrom(
+      foregroundColor: colorScheme.onSurface,
+      iconSize: 20,
+      side: BorderSide(color: colorScheme.onSurface.withValues(alpha: .22)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+    );
+    final Widget searchAction = IconButton.outlined(
+      key: const ValueKey('home-toolbar-search'),
+      style: actionStyle,
+      tooltip: !wide && _searchExpanded
+          ? MaterialLocalizations.of(context).closeButtonTooltip
+          : MaterialLocalizations.of(context).searchFieldLabel,
+      onPressed: wide ? _desktopSearchFocusNode.requestFocus : _toggleSearch,
+      icon: Icon(
+        !wide && _searchExpanded ? Icons.close_rounded : Icons.search_rounded,
+      ),
+    );
+    final AppBar toolbar = AppBar(
+      automaticallyImplyLeading: false,
+      leading: wide ? null : searchAction,
+      title: !wide && _searchExpanded
+          ? TextField(
+              controller: _searchController,
+              focusNode: _searchFocusNode,
+              textInputAction: TextInputAction.search,
+              decoration: InputDecoration(
+                hintText: AppTexts.searchHint(context),
+                border: InputBorder.none,
+                isDense: true,
+              ),
+            )
+          : wide
+          ? Text(
+              '${AppTexts.appTitle(context)}  /  ${_desktopFilterLabel(context, _filter)}',
+              style: homeTheme.textTheme.labelMedium?.copyWith(
+                color: colorScheme.onSurface.withValues(alpha: .6),
+              ),
+              overflow: TextOverflow.ellipsis,
+            )
+          : Text(
+              AppTexts.appTitle(context),
+              style: homeTheme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
-          ),
-          IconButton(
+      actions: <Widget>[
+        if (wide) searchAction,
+        if (wide)
+          IconButton.outlined(
+            style: actionStyle,
             tooltip: AppTexts.syncNow(context),
             onPressed: syncUiState.isSyncing
                 ? null
@@ -150,134 +246,226 @@ class _HomePageState extends ConsumerState<HomePage> {
                   )
                 : const Icon(Icons.sync_rounded),
           ),
-          IconButton(
+        if (wide)
+          IconButton.outlined(
+            style: actionStyle,
+            tooltip: AppTexts.settings(context),
             onPressed: () => context.push('/settings'),
             icon: const Icon(Icons.tune_rounded),
           ),
-          // Add button moved to bottom-left FAB for all sizes.
-        ],
-      ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: () => context.push('/event/new'),
-        child: const Icon(Icons.add),
-      ),
-      floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
-      body: LayoutBuilder(
-        builder: (BuildContext context, BoxConstraints constraints) {
-          final double width = constraints.maxWidth;
-          final double height = constraints.maxHeight;
-          final double blobSize = width * 0.56;
-          final double auraSize = (height * 0.42).clamp(180, 460).toDouble();
+        IconButton.filled(
+          key: ValueKey(wide ? 'home-toolbar-add' : 'home-mobile-add'),
+          style: IconButton.styleFrom(
+            backgroundColor: colorScheme.primary,
+            foregroundColor: colorScheme.onPrimary,
+            iconSize: 20,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(8),
+            ),
+          ),
+          tooltip: AppTexts.createDate(context),
+          onPressed: () => context.push('/event/new'),
+          icon: const Icon(Icons.add),
+        ),
+      ],
+    );
 
-          return Stack(
-            fit: StackFit.expand,
-            children: <Widget>[
-              Positioned.fill(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: <Color>[
-                        theme.scaffoldBackgroundColor,
-                        colorScheme.surface,
-                        colorScheme.primary.withValues(
-                          alpha: isDark ? 0.14 : 0.08,
-                        ),
-                      ],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                    ),
-                  ),
-                ),
+    return Theme(
+      data: homeTheme,
+      child: Scaffold(
+        appBar: wide ? null : toolbar,
+        bottomNavigationBar: wide
+            ? null
+            : _MobileCategoryTabs(
+                selected: _mobileCategoryIndex,
+                onSelected: (index) {
+                  if (index == 3) {
+                    context.push('/settings');
+                  } else {
+                    _mobilePages.animateToPage(
+                      index,
+                      duration: const Duration(milliseconds: 220),
+                      curve: Curves.easeOut,
+                    );
+                  }
+                },
               ),
-              Positioned(
-                right: -blobSize * 0.22,
-                top: -blobSize * 0.28,
-                child: IgnorePointer(
-                  child: Container(
-                    width: blobSize,
-                    height: blobSize,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: colorScheme.primary.withValues(
-                        alpha: isDark ? 0.09 : 0.07,
+        body: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, viewport) {
+              if (!wide) {
+                const categories = <_HomeFilter>[
+                  _HomeFilter.upcoming,
+                  _HomeFilter.birthday,
+                  _HomeFilter.anniversary,
+                ];
+                final category = categories[_mobileCategoryIndex];
+                return Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _todayLabel(context),
+                            style: homeTheme.textTheme.labelLarge?.copyWith(
+                              color: colorScheme.primary,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          occurrences.maybeWhen(
+                            data: (items) => _MobileOverview(
+                              items: items
+                                  .where(
+                                    (item) => _matchesFilter(item, category),
+                                  )
+                                  .toList(),
+                              filter: _mobileScope,
+                              onFilterChanged: (value) =>
+                                  setState(() => _mobileScope = value),
+                            ),
+                            orElse: () => const SizedBox.shrink(),
+                          ),
+                        ],
                       ),
                     ),
-                  ),
-                ),
-              ),
-              Positioned(
-                left: -auraSize * 0.44,
-                bottom: -auraSize * 0.34,
-                child: IgnorePointer(
-                  child: Container(
-                    width: auraSize,
-                    height: auraSize,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: colorScheme.secondary.withValues(
-                        alpha: isDark ? 0.08 : 0.06,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              SafeArea(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 104),
-                  child: wide
-                      ? Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            Expanded(
-                              flex: 7,
+                    Expanded(
+                      child: PageView(
+                        key: const ValueKey('home-mobile-tab-view'),
+                        controller: _mobilePages,
+                        onPageChanged: (index) =>
+                            setState(() => _mobileCategoryIndex = index),
+                        children: [
+                          for (final category in categories)
+                            SingleChildScrollView(
+                              padding: const EdgeInsets.fromLTRB(
+                                16,
+                                12,
+                                16,
+                                104,
+                              ),
                               child: _EventsPanel(
+                                wide: false,
                                 occurrences: occurrences,
-                                favoritesOnly: _favoritesOnly,
-                                onFavoritesOnlyChanged: (bool value) {
-                                  setState(() {
-                                    _favoritesOnly = value;
-                                  });
-                                },
+                                filter: _mobileScope,
+                                category: category,
                                 searchQuery: _searchController.text,
                               ),
                             ),
-                            const SizedBox(width: 24),
-                            Expanded(
-                              flex: 5,
-                              child: _HeroPanel(
-                                dateLabel: _todayLabel(context),
-                                sloganIndex: _sloganIndex,
-                                compact: false,
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+              }
+              return SingleChildScrollView(
+                padding: EdgeInsets.fromLTRB(
+                  wide ? 28 : 16,
+                  12,
+                  wide ? 28 : 16,
+                  104,
+                ),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1160),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(14),
+                      child: ColoredBox(
+                        color: colorScheme.surface,
+                        child: Stack(
+                          children: [
+                            Positioned.fill(
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: Container(
+                                  width: 224,
+                                  height: double.infinity,
+                                  color: Color.alphaBlend(
+                                    colorScheme.onSurface.withValues(
+                                      alpha: theme.brightness == Brightness.dark
+                                          ? 0.07
+                                          : 0.06,
+                                    ),
+                                    colorScheme.surface,
+                                  ),
+                                ),
                               ),
                             ),
-                          ],
-                        )
-                      : Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            _HeroPanel(
-                              dateLabel: _todayLabel(context),
-                              sloganIndex: _sloganIndex,
-                              compact: true,
-                            ),
-                            const SizedBox(height: 14),
-                            _EventsPanel(
-                              occurrences: occurrences,
-                              favoritesOnly: _favoritesOnly,
-                              onFavoritesOnlyChanged: (bool value) {
-                                setState(() {
-                                  _favoritesOnly = value;
-                                });
-                              },
-                              searchQuery: _searchController.text,
+                            Row(
+                              key: const ValueKey('journal-home-wide'),
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                SizedBox(
+                                  width: 224,
+                                  child: _HomeSidebar(
+                                    selected: _filter,
+                                    onSelected: (value) =>
+                                        setState(() => _filter = value),
+                                    occurrences: occurrences,
+                                    searchController: _searchController,
+                                    searchFocusNode: _desktopSearchFocusNode,
+                                    sloganIndex: _sloganIndex,
+                                    minHeight: max(
+                                      440.0,
+                                      viewport.maxHeight - 24,
+                                    ),
+                                  ),
+                                ),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      SizedBox(
+                                        height: kToolbarHeight,
+                                        child: toolbar,
+                                      ),
+                                      const Divider(height: 1),
+                                      Padding(
+                                        padding: const EdgeInsets.fromLTRB(
+                                          34,
+                                          32,
+                                          34,
+                                          32,
+                                        ),
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            _HeroPanel(
+                                              dateLabel: _todayLabel(context),
+                                              title: _desktopFilterLabel(
+                                                context,
+                                                _filter,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 24),
+                                            _DesktopEventsPanel(
+                                              occurrences: occurrences,
+                                              filter: _filter,
+                                              searchQuery:
+                                                  _searchController.text,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
                             ),
                           ],
                         ),
+                      ),
+                    ),
+                  ),
                 ),
-              ),
-            ],
-          );
-        },
+              );
+            },
+          ),
+        ),
       ),
     );
   }
@@ -288,164 +476,581 @@ class _HomePageState extends ConsumerState<HomePage> {
   }
 }
 
-class _EventsPanel extends StatelessWidget {
-  const _EventsPanel({
-    required this.occurrences,
-    required this.favoritesOnly,
-    required this.onFavoritesOnlyChanged,
-    required this.searchQuery,
+class _OverviewTile extends StatelessWidget {
+  const _OverviewTile({
+    required this.label,
+    required this.count,
+    required this.icon,
+    required this.tone,
+    required this.onTap,
+    this.controlKey,
+    this.selected,
   });
-
-  final AsyncValue<List<EventOccurrence>> occurrences;
-  final bool favoritesOnly;
-  final ValueChanged<bool> onFavoritesOnlyChanged;
-  final String searchQuery;
-
+  final String label;
+  final int count;
+  final IconData icon;
+  final Color tone;
+  final VoidCallback onTap;
+  final Key? controlKey;
+  final bool? selected;
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final ColorScheme colorScheme = theme.colorScheme;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: occurrences.when(
-          data: (List<EventOccurrence> items) {
-            if (items.isEmpty) {
-              return _EmptyState(onAdd: () => context.push('/event/new'));
-            }
-
-            final String query = searchQuery.trim().toLowerCase();
-            List<EventOccurrence> filteredAll = List<EventOccurrence>.from(
-              items,
-            );
-
-            if (query.isNotEmpty) {
-              filteredAll = filteredAll.where((EventOccurrence occurrence) {
-                final EventRecord record = occurrence.record;
-                final String haystack = <String>[
-                  record.displayTitle,
-                  record.title,
-                  record.personName ?? '',
-                  record.note ?? '',
-                ].join(' ').toLowerCase();
-                return haystack.contains(query);
-              }).toList();
-            }
-
-            final List<EventOccurrence> pinned = filteredAll
-                .where((item) => item.record.isPinned)
-                .toList();
-            final List<EventOccurrence> recentBase = filteredAll
-                .where((item) => !item.record.isPinned)
-                .toList();
-            final List<EventOccurrence> recent = favoritesOnly
-                ? recentBase.where((item) => item.record.isFavorite).toList()
-                : recentBase;
-
-            return Column(
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Material(
+      color: selected == true
+          ? colors.primaryContainer
+          : colors.onSurface.withValues(
+              alpha: theme.brightness == Brightness.dark ? .08 : .045,
+            ),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: selected == true
+            ? BorderSide(color: colors.primary.withValues(alpha: .65))
+            : BorderSide.none,
+      ),
+      child: Semantics(
+        selected: selected,
+        child: InkWell(
+          key: controlKey,
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(10),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                if (pinned.isNotEmpty) ...<Widget>[
-                  _Section(title: AppTexts.pinned(context), items: pinned),
-                  const SizedBox(height: 8),
-                ],
+              children: [
                 Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: <Widget>[
-                    Text(
-                      AppTexts.isZh(context) ? '最近事项' : 'Upcoming',
-                      style: theme.textTheme.titleLarge,
+                  children: [
+                    Container(
+                      width: 26,
+                      height: 26,
+                      decoration: BoxDecoration(
+                        color: tone,
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        icon,
+                        size: 15,
+                        color:
+                            ThemeData.estimateBrightnessForColor(tone) ==
+                                Brightness.light
+                            ? Colors.black
+                            : Colors.white,
+                      ),
                     ),
-                    const SizedBox(width: 10),
-                    Material(
-                      color: Colors.transparent,
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(999),
-                        onTap: () => onFavoritesOnlyChanged(!favoritesOnly),
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 180),
-                          curve: Curves.easeOut,
-                          constraints: const BoxConstraints(minHeight: 28),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(999),
-                            color: favoritesOnly
-                                ? colorScheme.primary.withValues(alpha: 0.18)
-                                : Colors.transparent,
-                            border: Border.all(
-                              color: favoritesOnly
-                                  ? colorScheme.primary.withValues(alpha: 0.52)
-                                  : theme.colorScheme.onSurface.withValues(
-                                      alpha: 0.18,
-                                    ),
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              Icon(
-                                favoritesOnly
-                                    ? Icons.favorite_rounded
-                                    : Icons.favorite_border_rounded,
-                                size: 16,
-                                color: favoritesOnly
-                                    ? colorScheme.primary
-                                    : theme.colorScheme.onSurface.withValues(
-                                        alpha: 0.55,
-                                      ),
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                AppTexts.favorite(context),
-                                style: theme.textTheme.bodyMedium?.copyWith(
-                                  color: favoritesOnly
-                                      ? colorScheme.primary
-                                      : theme.colorScheme.onSurface.withValues(
-                                          alpha: 0.55,
-                                        ),
-                                  fontWeight: favoritesOnly
-                                      ? FontWeight.w700
-                                      : FontWeight.w500,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
+                    const Spacer(),
+                    Text(
+                      NumberFormat.decimalPattern(
+                        Localizations.localeOf(context).toString(),
+                      ).format(count),
+                      style: theme.textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: selected == true
+                            ? colors.onPrimaryContainer
+                            : null,
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 12),
-                ...recent.map(
-                  (item) => Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: _EventCard(item: item),
+                const SizedBox(height: 8),
+                Text(
+                  label,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: selected == true ? colors.onPrimaryContainer : null,
                   ),
                 ),
-                if (recent.isNotEmpty) const SizedBox(height: 12),
-                if (pinned.isEmpty && recent.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text(
-                      AppTexts.noSearchResult(context),
-                      style: theme.textTheme.bodyMedium,
-                    ),
-                  ),
               ],
-            );
-          },
-          loading: () => const Center(
-            child: Padding(
-              padding: EdgeInsets.all(40),
-              child: CircularProgressIndicator(),
             ),
           ),
-          error: (Object error, StackTrace _) => Text(
-            AppTexts.unableLoadDates(context, error),
-            style: theme.textTheme.bodyMedium,
+        ),
+      ),
+    );
+  }
+}
+
+class _DesktopEventsPanel extends StatelessWidget {
+  const _DesktopEventsPanel({
+    required this.occurrences,
+    required this.filter,
+    required this.searchQuery,
+  });
+  final AsyncValue<List<EventOccurrence>> occurrences;
+  final _HomeFilter filter;
+  final String searchQuery;
+
+  @override
+  Widget build(BuildContext context) => occurrences.when(
+    data: (items) {
+      if (items.isEmpty) {
+        return _EmptyState(onAdd: () => context.push('/event/new'));
+      }
+      final query = searchQuery.trim().toLowerCase();
+      final visible = items.where((item) {
+        final record = item.record;
+        final haystack = [
+          record.displayTitle,
+          record.title,
+          record.personName ?? '',
+          record.note ?? '',
+        ].join(' ').toLowerCase();
+        return _matchesFilter(item, filter) &&
+            (query.isEmpty || haystack.contains(query));
+      }).toList()..sort((a, b) => a.nextDate.compareTo(b.nextDate));
+      if (visible.isEmpty) return Text(AppTexts.noSearchResult(context));
+      final pinned = visible.where((item) => item.record.isPinned).toList();
+      final groups = <String, List<EventOccurrence>>{};
+      final now = DateTime.now();
+      final locale = Localizations.localeOf(context).toString();
+      for (final item in visible.where((item) => !item.record.isPinned)) {
+        final date = item.nextDate;
+        final label = date.year == now.year && date.month == now.month
+            ? AppTexts.homeThisMonth(context)
+            : date.year == now.year + 1
+            ? '${AppTexts.homeNextYear(context)} · ${DateFormat.MMM(locale).format(date)}'
+            : DateFormat.yMMMM(locale).format(date);
+        groups.putIfAbsent(label, () => []).add(item);
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (pinned.isNotEmpty) ...[
+            _Section(
+              title: AppTexts.pinned(context),
+              items: pinned,
+              wide: true,
+            ),
+            const SizedBox(height: 12),
+          ],
+          for (final entry in groups.entries) ...[
+            _Section(title: entry.key, items: entry.value, wide: true),
+            const SizedBox(height: 12),
+          ],
+        ],
+      );
+    },
+    loading: () => const Center(child: CircularProgressIndicator()),
+    error: (error, _) => Text(AppTexts.unableLoadDates(context, error)),
+  );
+}
+
+class _MobileCategoryTabs extends StatelessWidget {
+  const _MobileCategoryTabs({required this.selected, required this.onSelected});
+  final int selected;
+  final ValueChanged<int> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final labels = [
+      AppTexts.homeAll(context),
+      AppTexts.birthday(context),
+      AppTexts.anniversary(context),
+      AppTexts.settings(context),
+    ];
+    const keys = ['all', 'birthday', 'anniversary', 'settings'];
+    const icons = [
+      Icons.calendar_today_outlined,
+      Icons.cake_outlined,
+      Icons.favorite_border_rounded,
+      Icons.settings_outlined,
+    ];
+    const selectedIcons = [
+      Icons.calendar_today_rounded,
+      Icons.cake_rounded,
+      Icons.favorite_rounded,
+      Icons.settings_rounded,
+    ];
+    final bool cupertino =
+        theme.platform == TargetPlatform.iOS ||
+        theme.platform == TargetPlatform.macOS;
+    if (cupertino) {
+      return CupertinoTabBar(
+        currentIndex: selected,
+        onTap: onSelected,
+        backgroundColor: theme.colorScheme.surface,
+        activeColor: theme.colorScheme.primary,
+        inactiveColor: theme.colorScheme.onSurface.withValues(alpha: .7),
+        items: [
+          for (var index = 0; index < labels.length; index++)
+            BottomNavigationBarItem(
+              icon: Icon(
+                selected == index ? selectedIcons[index] : icons[index],
+                size: 24,
+                key: ValueKey('home-mobile-tab-${keys[index]}'),
+              ),
+              label: labels[index],
+            ),
+        ],
+      );
+    }
+    return NavigationBar(
+      selectedIndex: selected,
+      onDestinationSelected: onSelected,
+      backgroundColor: theme.colorScheme.surface,
+      indicatorColor: theme.colorScheme.primaryContainer,
+      destinations: [
+        for (var index = 0; index < labels.length; index++)
+          NavigationDestination(
+            icon: Icon(
+              selected == index ? selectedIcons[index] : icons[index],
+              size: 24,
+              key: ValueKey('home-mobile-tab-${keys[index]}'),
+            ),
+            label: labels[index],
+          ),
+      ],
+    );
+  }
+}
+
+class _MobileOverview extends StatelessWidget {
+  const _MobileOverview({
+    required this.items,
+    required this.filter,
+    required this.onFilterChanged,
+  });
+  final List<EventOccurrence> items;
+  final _HomeFilter filter;
+  final ValueChanged<_HomeFilter> onFilterChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final filters = [
+      _HomeFilter.upcoming,
+      _HomeFilter.favorites,
+      _HomeFilter.pinned,
+    ];
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final bool threeAcross =
+            constraints.maxWidth >= 360 &&
+            MediaQuery.textScalerOf(context).scale(1) <= 1.2;
+        final double tileWidth =
+            (constraints.maxWidth - (threeAcross ? 20 : 10)) /
+            (threeAcross ? 3 : 2);
+        return Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          children: [
+            for (final option in filters)
+              SizedBox(
+                width: tileWidth,
+                child: _OverviewTile(
+                  controlKey: ValueKey('home-mobile-${option.name}'),
+                  selected: option == filter,
+                  label: option == _HomeFilter.upcoming
+                      ? AppTexts.homeViewAll(context)
+                      : _filterLabel(context, option),
+                  count: items
+                      .where((item) => _matchesFilter(item, option))
+                      .length,
+                  icon: switch (option) {
+                    _HomeFilter.upcoming => Icons.calendar_today_rounded,
+                    _HomeFilter.favorites => Icons.star_rounded,
+                    _ => Icons.push_pin_rounded,
+                  },
+                  tone: switch (option) {
+                    _HomeFilter.upcoming => colors.primary,
+                    _HomeFilter.favorites => const Color(0xFFAD6700),
+                    _ => colors.onSurface.withValues(alpha: .65),
+                  },
+                  onTap: () => onFilterChanged(option),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _EventsPanel extends StatelessWidget {
+  const _EventsPanel({
+    required this.occurrences,
+    required this.filter,
+    required this.category,
+    required this.searchQuery,
+    required this.wide,
+  });
+
+  final AsyncValue<List<EventOccurrence>> occurrences;
+  final _HomeFilter filter;
+  final _HomeFilter category;
+  final String searchQuery;
+  final bool wide;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    return occurrences.when(
+      data: (List<EventOccurrence> items) {
+        if (items.isEmpty) {
+          return _EmptyState(onAdd: () => context.push('/event/new'));
+        }
+
+        final String query = searchQuery.trim().toLowerCase();
+        List<EventOccurrence> filteredAll = List<EventOccurrence>.from(items);
+
+        if (query.isNotEmpty) {
+          filteredAll = filteredAll.where((EventOccurrence occurrence) {
+            final EventRecord record = occurrence.record;
+            final String haystack = <String>[
+              record.displayTitle,
+              record.title,
+              record.personName ?? '',
+              record.note ?? '',
+            ].join(' ').toLowerCase();
+            return haystack.contains(query);
+          }).toList();
+        }
+        filteredAll = filteredAll
+            .where(
+              (item) =>
+                  _matchesFilter(item, filter) &&
+                  _matchesFilter(item, category),
+            )
+            .toList();
+
+        final List<EventOccurrence> pinned = filteredAll
+            .where((item) => item.record.isPinned)
+            .toList();
+        final List<EventOccurrence> recentBase = filteredAll
+            .where((item) => !item.record.isPinned)
+            .toList();
+        final List<EventOccurrence> recent = recentBase;
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            if (pinned.isNotEmpty) ...<Widget>[
+              _Section(
+                title: AppTexts.pinned(context),
+                items: pinned,
+                wide: wide,
+              ),
+              const SizedBox(height: 8),
+            ],
+            if (filter != _HomeFilter.pinned)
+              Text(
+                _filterLabel(context, filter),
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            if (filter != _HomeFilter.pinned) const SizedBox(height: 10),
+            if (recent.isNotEmpty) _EventGroup(items: recent, wide: wide),
+            if (recent.isNotEmpty) const SizedBox(height: 12),
+            if (pinned.isEmpty && recent.isEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  AppTexts.noSearchResult(context),
+                  style: theme.textTheme.bodyMedium,
+                ),
+              ),
+          ],
+        );
+      },
+      loading: () => const Center(
+        child: Padding(
+          padding: EdgeInsets.all(40),
+          child: CircularProgressIndicator(),
+        ),
+      ),
+      error: (Object error, StackTrace _) => Text(
+        AppTexts.unableLoadDates(context, error),
+        style: theme.textTheme.bodyMedium,
+      ),
+    );
+  }
+}
+
+class _HomeSidebar extends StatelessWidget {
+  const _HomeSidebar({
+    required this.selected,
+    required this.onSelected,
+    required this.occurrences,
+    required this.sloganIndex,
+    required this.minHeight,
+    required this.searchController,
+    required this.searchFocusNode,
+  });
+  final _HomeFilter selected;
+  final ValueChanged<_HomeFilter> onSelected;
+  final AsyncValue<List<EventOccurrence>> occurrences;
+  final int sloganIndex;
+  final double minHeight;
+  final TextEditingController searchController;
+  final FocusNode searchFocusNode;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Container(
+      constraints: BoxConstraints(minHeight: minHeight),
+      padding: const EdgeInsets.fromLTRB(12, 20, 12, 22),
+      child: Material(
+        color: Colors.transparent,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 4, 10, 14),
+              child: Text(
+                AppTexts.appTitle(context),
+                style: theme.textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            TextField(
+              key: const ValueKey('home-desktop-search-field'),
+              controller: searchController,
+              focusNode: searchFocusNode,
+              textInputAction: TextInputAction.search,
+              style: theme.textTheme.bodyMedium,
+              decoration: InputDecoration(
+                hintText: AppTexts.searchHint(context),
+                isDense: true,
+                filled: true,
+                fillColor: colors.onSurface.withValues(alpha: .08),
+                prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                suffixIcon: searchController.text.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: MaterialLocalizations.of(context)
+                            .clearButtonTooltip,
+                        icon: const Icon(Icons.close_rounded, size: 18),
+                        onPressed: searchController.clear,
+                      ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(7),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+            const SizedBox(height: 18),
+            for (final filter in _HomeFilter.values) ...[
+              if (filter == _HomeFilter.birthday)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 20, 10, 6),
+                  child: Text(
+                    AppTexts.homeEventTypes(context),
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: colors.onSurface.withValues(alpha: .65),
+                    ),
+                  ),
+                ),
+              _SidebarFilterRow(
+                filter: filter,
+                selected: selected == filter,
+                count: occurrences.maybeWhen(
+                  data: (items) => items
+                      .where((item) => _matchesFilter(item, filter))
+                      .length,
+                  orElse: () => null,
+                ),
+                onTap: () => onSelected(filter),
+              ),
+            ],
+            const SizedBox(height: 24),
+            const Divider(height: 1),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 16, 10, 0),
+              child: Text(
+                AppTexts.heroSloganByIndex(context, sloganIndex),
+                style: theme.textTheme.bodySmall,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SidebarFilterRow extends StatelessWidget {
+  const _SidebarFilterRow({
+    required this.filter,
+    required this.selected,
+    required this.count,
+    required this.onTap,
+  });
+  final _HomeFilter filter;
+  final bool selected;
+  final int? count;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final icon = switch (filter) {
+      _HomeFilter.upcoming => Icons.calendar_month_outlined,
+      _HomeFilter.favorites => Icons.star_rounded,
+      _HomeFilter.pinned => Icons.push_pin_rounded,
+      _HomeFilter.birthday => Icons.cake_outlined,
+      _HomeFilter.anniversary => Icons.favorite_border_rounded,
+    };
+    final tone = switch (filter) {
+      _HomeFilter.upcoming => colors.primary,
+      _HomeFilter.favorites => const Color(0xFFAD6700),
+      _HomeFilter.pinned => colors.onSurface.withValues(alpha: .65),
+      _HomeFilter.birthday =>
+        theme.brightness == Brightness.dark
+            ? const Color(0xFFFF817B)
+            : const Color(0xFFC53632),
+      _HomeFilter.anniversary =>
+        theme.brightness == Brightness.dark
+            ? const Color(0xFFC698F1)
+            : const Color(0xFF8154AB),
+    };
+    return Semantics(
+      selected: selected,
+      child: Tooltip(
+        message: _desktopFilterLabel(context, filter),
+        excludeFromSemantics: true,
+        child: Material(
+          color: selected ? colors.primaryContainer : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+          child: InkWell(
+            key: ValueKey('home-filter-${filter.name}'),
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(8),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 7,
+                ),
+                child: Row(
+                  children: [
+                    Icon(icon, size: 18, color: tone),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        _desktopFilterLabel(context, filter),
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontWeight: selected
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                    if (count != null)
+                      Text(
+                        NumberFormat.decimalPattern(
+                          Localizations.localeOf(context).toString(),
+                        ).format(count),
+                        style: theme.textTheme.bodySmall,
+                      ),
+                  ],
+                ),
+              ),
+            ),
           ),
         ),
       ),
@@ -454,83 +1059,49 @@ class _EventsPanel extends StatelessWidget {
 }
 
 class _HeroPanel extends StatelessWidget {
-  const _HeroPanel({
-    required this.dateLabel,
-    required this.sloganIndex,
-    this.compact = false,
-  });
-
+  const _HeroPanel({required this.dateLabel, this.title});
   final String dateLabel;
-  final int sloganIndex;
-  final bool compact;
+  final String? title;
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final ColorScheme colorScheme = theme.colorScheme;
-
-    final Widget dateBadge = Container(
-      padding: EdgeInsets.symmetric(
-        horizontal: compact ? 10 : 14,
-        vertical: compact ? 6 : 9,
-      ),
-      decoration: BoxDecoration(
-        color: colorScheme.onPrimary.withValues(alpha: 0.16),
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Text(
-        dateLabel,
-        style:
-            (compact
-                    ? theme.textTheme.titleLarge
-                    : theme.textTheme.headlineMedium)
-                ?.copyWith(color: colorScheme.onPrimary),
-      ),
-    );
-
-    return Container(
-      width: double.infinity,
-      padding: EdgeInsets.all(compact ? 18 : 28),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(compact ? 24 : 36),
-        gradient: LinearGradient(
-          colors: <Color>[
-            colorScheme.primary,
-            colorScheme.primary.withValues(alpha: 0.9),
-            colorScheme.secondary,
-          ],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Align(alignment: Alignment.topLeft, child: dateBadge),
-          const SizedBox(height: 18),
-          Text(
-            AppTexts.heroSloganByIndex(context, sloganIndex),
-            style:
-                (compact
-                        ? theme.textTheme.titleLarge?.copyWith(
-                            fontSize: 20,
-                            height: 1.2,
-                            fontWeight: FontWeight.w700,
-                          )
-                        : theme.textTheme.displayMedium)
-                    ?.copyWith(color: colorScheme.onPrimary),
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          dateLabel,
+          style: theme.textTheme.labelLarge?.copyWith(
+            color: theme.colorScheme.primary,
+            fontWeight: FontWeight.w700,
           ),
-        ],
-      ),
+        ),
+        const SizedBox(height: 6),
+        Semantics(
+          header: true,
+          child: Text(
+            title ?? AppTexts.appTitle(context),
+            style: theme.textTheme.headlineMedium?.copyWith(
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.5,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
 
 class _Section extends StatelessWidget {
-  const _Section({required this.title, required this.items});
+  const _Section({
+    required this.title,
+    required this.items,
+    required this.wide,
+  });
 
   final String title;
   final List<EventOccurrence> items;
+  final bool wide;
 
   @override
   Widget build(BuildContext context) {
@@ -542,14 +1113,36 @@ class _Section extends StatelessWidget {
         children: <Widget>[
           Text(title, style: theme.textTheme.titleLarge),
           const SizedBox(height: 10),
-          ...items.map(
-            (item) => Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: _EventCard(item: item),
-            ),
-          ),
+          _EventGroup(items: items, wide: wide),
         ],
       ),
+    );
+  }
+}
+
+class _EventGroup extends StatelessWidget {
+  const _EventGroup({required this.items, required this.wide});
+  final List<EventOccurrence> items;
+  final bool wide;
+
+  @override
+  Widget build(BuildContext context) {
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (wide) const Divider(height: 1),
+        for (var i = 0; i < items.length; i++) ...[
+          if (i > 0) Divider(height: 1, indent: wide ? 0 : 72),
+          _EventCard(item: items[i]),
+        ],
+        if (wide) const Divider(height: 1),
+      ],
+    );
+    if (wide) return Material(color: Colors.transparent, child: content);
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      child: content,
     );
   }
 }
@@ -562,181 +1155,159 @@ class _EventCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final ThemeData theme = Theme.of(context);
-    final bool isDark = theme.brightness == Brightness.dark;
     final ColorScheme colorScheme = theme.colorScheme;
-    final Color favoriteToneStrong = Color.alphaBlend(
-      colorScheme.primary.withValues(alpha: isDark ? 0.34 : 0.26),
-      const Color(0xFFD32F2F),
-    );
-    final Color favoriteToneSoft = Color.alphaBlend(
-      colorScheme.secondary.withValues(alpha: isDark ? 0.3 : 0.2),
-      const Color(0xFFEF5350),
-    );
     return GestureDetector(
-      onLongPressStart: (LongPressStartDetails details) {
-        _showActionsMenu(context, ref, details.globalPosition);
-      },
-      onSecondaryTapDown: (TapDownDetails details) {
-        _showActionsMenu(context, ref, details.globalPosition);
-      },
+      onLongPressStart: (details) =>
+          _showActionsMenu(context, ref, details.globalPosition),
+      onSecondaryTapDown: (details) =>
+          _showActionsMenu(context, ref, details.globalPosition),
       child: InkWell(
-        borderRadius: BorderRadius.circular(24),
         onTap: () => context.push('/event/${item.record.id}'),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(24),
-          child: Stack(
-            clipBehavior: Clip.antiAlias,
-            children: <Widget>[
-              Ink(
-                padding: const EdgeInsets.all(18),
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.surface.withValues(
-                    alpha: isDark ? 0.96 : 0.86,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final bool sideBySide =
+                  constraints.maxWidth >= 240 &&
+                  MediaQuery.textScalerOf(context).scale(1) <= 1.2;
+              final metadata = <Widget>[
+                if (item.record.isPinned)
+                  Text(
+                    AppTexts.pinned(context),
+                    style: theme.textTheme.bodySmall,
                   ),
-                  borderRadius: BorderRadius.circular(24),
-                  border: Border.all(
-                    color: theme.colorScheme.onSurface.withValues(
-                      alpha: isDark ? 0.14 : 0.05,
+                if (_lunarNextDateText(context) case final String lunarText)
+                  Text(lunarText, style: theme.textTheme.bodySmall),
+                if (_ageWidget(context, theme) case final Widget ageWidget)
+                  ageWidget,
+              ];
+              final Widget identity = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Flexible(child: _nameWidget(theme)),
+                      const SizedBox(width: 4),
+                      Tooltip(
+                        message: item.record.type == EventType.birthday
+                            ? AppTexts.birthday(context)
+                            : AppTexts.anniversary(context),
+                        child: Icon(
+                          item.record.type == EventType.birthday
+                              ? Icons.cake_outlined
+                              : Icons.favorite_border_rounded,
+                          size: 16,
+                          color: colorScheme.onSurface.withValues(alpha: .75),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (metadata.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 2),
+                    Wrap(spacing: 6, runSpacing: 2, children: metadata),
+                  ],
+                  if (_noteText.isNotEmpty)
+                    Text(
+                      _noteText,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodyMedium,
                     ),
-                  ),
+                ],
+              );
+              final Widget countdown = Text(
+                _countdownLabel(context),
+                textAlign: sideBySide ? TextAlign.end : TextAlign.start,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: colorScheme.onSurface.withValues(alpha: 0.75),
+                  fontWeight: FontWeight.w600,
                 ),
-                child: LayoutBuilder(
-                  builder: (BuildContext context, BoxConstraints constraints) {
-                    final Widget icon = Container(
-                      width: 56,
-                      height: 56,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(18),
-                        color: item.record.type == EventType.birthday
-                            ? (isDark
-                                  ? colorScheme.secondaryContainer.withValues(
-                                      alpha: 0.48,
-                                    )
-                                  : colorScheme.secondaryContainer.withValues(
-                                      alpha: 0.8,
-                                    ))
-                            : (isDark
-                                  ? colorScheme.primaryContainer.withValues(
-                                      alpha: 0.5,
-                                    )
-                                  : colorScheme.primaryContainer.withValues(
-                                      alpha: 0.82,
-                                    )),
+              );
+              final Widget menu = Builder(
+                builder: (buttonContext) => IconButton(
+                  tooltip: MaterialLocalizations.of(context).showMenuTooltip,
+                  icon: const Icon(Icons.more_vert_rounded),
+                  onPressed: () {
+                    final box = buttonContext.findRenderObject()! as RenderBox;
+                    _showActionsMenu(
+                      context,
+                      ref,
+                      box.localToGlobal(
+                        Offset(box.size.width / 2, box.size.height),
                       ),
-                      child: Icon(
-                        item.record.type == EventType.birthday
-                            ? Icons.cake_rounded
-                            : Icons.favorite_rounded,
-                        color: item.record.type == EventType.birthday
-                            ? colorScheme.onSecondaryContainer
-                            : colorScheme.onPrimaryContainer,
-                      ),
-                    );
-
-                    final Widget main = Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          _nameWidget(theme),
-                          if (_ageWidget(context, theme)
-                              case final Widget ageWidget) ...<Widget>[
-                            const SizedBox(height: 2),
-                            ageWidget,
-                          ],
-                          if (_noteText.isNotEmpty) ...<Widget>[
-                            const SizedBox(height: 4),
-                            Text(
-                              _noteText,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.onSurface.withValues(
-                                  alpha: 0.65,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    );
-
-                    final Widget right = Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: <Widget>[
-                        Text(
-                          _countdownLabel(context),
-                          style: theme.textTheme.titleLarge?.copyWith(
-                            color: colorScheme.primary,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          DateFormat.MMMd(
-                            Localizations.localeOf(context).toString(),
-                          ).format(item.nextDate),
-                          style: theme.textTheme.bodyMedium,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        if (_lunarNextDateText(context)
-                            case final String lunarText) ...<Widget>[
-                          const SizedBox(height: 2),
-                          Text(
-                            lunarText,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurface.withValues(
-                                alpha: 0.62,
-                              ),
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
-                      ],
-                    );
-
-                    return Row(
-                      children: <Widget>[
-                        icon,
-                        const SizedBox(width: 16),
-                        main,
-                        const SizedBox(width: 10),
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 120),
-                          child: right,
-                        ),
-                      ],
                     );
                   },
                 ),
-              ),
-              if (item.record.isFavorite)
-                Positioned(
-                  top: 0,
-                  right: 0,
-                  child: IgnorePointer(
-                    child: ClipPath(
-                      clipper: _TopRightTriangleClipper(),
-                      child: Container(
-                        width: 28,
-                        height: 28,
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            colors: <Color>[
-                              favoriteToneSoft,
-                              favoriteToneStrong,
-                            ],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
+              );
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Semantics(
+                        label: DateFormat.yMMMMd(
+                          Localizations.localeOf(context).toString(),
+                        ).format(item.nextDate),
+                        child: ExcludeSemantics(
+                          child: SizedBox(
+                            width:
+                                (44 * MediaQuery.textScalerOf(context).scale(1))
+                                    .clamp(44, 72)
+                                    .toDouble(),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  DateFormat.MMM(
+                                    Localizations.localeOf(context).toString(),
+                                  ).format(item.nextDate),
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: colorScheme.primary,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                  textAlign: TextAlign.center,
+                                ),
+                                Text(
+                                  NumberFormat.decimalPattern(
+                                    Localizations.localeOf(context).toString(),
+                                  ).format(item.nextDate.day),
+                                  style: theme.textTheme.titleLarge?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                  textAlign: TextAlign.center,
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ),
-                    ),
+                      const SizedBox(width: 12),
+                      Expanded(child: identity),
+                      if (item.record.isFavorite)
+                        Icon(
+                          Icons.star_rounded,
+                          size: 18,
+                          color: colorScheme.secondary,
+                        ),
+                      if (sideBySide) ...<Widget>[
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          width: constraints.maxWidth >= 480 ? 130 : 72,
+                          child: countdown,
+                        ),
+                      ],
+                      menu,
+                    ],
                   ),
-                ),
-            ],
+                  if (!sideBySide) ...<Widget>[
+                    const SizedBox(height: 8),
+                    countdown,
+                  ],
+                ],
+              );
+            },
           ),
         ),
       ),
@@ -783,17 +1354,60 @@ class _EventCard extends ConsumerWidget {
     if (action == null) {
       return;
     }
+    if (!context.mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final calendar = ref.read(androidCalendarProvider);
+    final calendarWarning = AppTexts.androidCalendarDeleteWarning(context);
+    final calendarOffWarning = AppTexts.androidCalendarDeleteOff(context);
+    final settingsLabel = AppTexts.settings(context);
+    final router = GoRouter.of(context);
+    final deleteFailed = AppTexts.eventDeleteFailed(context);
+    final saveFailed = AppTexts.eventSaveFailed(context);
 
-    if (action == 'pin') {
-      await _togglePinned(ref);
-      return;
-    }
-    if (action == 'favorite') {
-      await _toggleFavorite(ref);
-      return;
-    }
-    if (action == 'delete') {
-      await ref.read(eventRepositoryProvider).delete(item.record.id);
+    try {
+      if (action == 'pin') {
+        await _togglePinned(ref);
+      } else if (action == 'favorite') {
+        await _toggleFavorite(ref);
+      } else if (action == 'delete') {
+        await ref.read(eventRepositoryProvider).delete(item.record.id);
+        try {
+          final removed = await calendar.remove(item.record.id);
+          if (!removed && calendar.isSupported) {
+            try {
+              final status = await calendar.status();
+              if (status.calendarId == null && messenger.mounted) {
+                messenger.showSnackBar(
+                  SnackBar(content: Text(calendarOffWarning)),
+                );
+              }
+            } catch (_) {
+              // The delete succeeded locally; status is only used for guidance.
+            }
+          }
+        } catch (_) {
+          if (messenger.mounted) {
+            messenger.showSnackBar(
+              SnackBar(
+                content: Text(calendarWarning),
+                duration: const Duration(seconds: 9),
+                action: SnackBarAction(
+                  label: settingsLabel,
+                  onPressed: () => router.push('/settings'),
+                ),
+              ),
+            );
+          }
+        }
+      }
+    } catch (_) {
+      if (messenger.mounted) {
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(action == 'delete' ? deleteFailed : saveFailed),
+          ),
+        );
+      }
     }
   }
 
@@ -828,8 +1442,8 @@ class _EventCard extends ConsumerWidget {
   Widget _nameWidget(ThemeData theme) {
     return Text(
       item.record.displayTitle,
-      style: theme.textTheme.titleLarge,
-      maxLines: 1,
+      style: theme.textTheme.bodyLarge?.copyWith(fontWeight: FontWeight.w700),
+      maxLines: 2,
       overflow: TextOverflow.ellipsis,
     );
   }
@@ -863,22 +1477,6 @@ class _EventCard extends ConsumerWidget {
     final int day = lunar.getDay();
     final String leap = isLeap ? ' (Leap)' : '';
     return 'Lunar M$month D$day$leap';
-  }
-}
-
-class _TopRightTriangleClipper extends CustomClipper<Path> {
-  @override
-  Path getClip(Size size) {
-    return Path()
-      ..moveTo(size.width, 0)
-      ..lineTo(size.width, size.height)
-      ..lineTo(0, 0)
-      ..close();
-  }
-
-  @override
-  bool shouldReclip(covariant CustomClipper<Path> oldClipper) {
-    return false;
   }
 }
 

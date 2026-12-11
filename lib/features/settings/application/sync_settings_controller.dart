@@ -3,6 +3,8 @@ import 'package:ailurus/features/events/application/providers.dart';
 import 'package:ailurus/features/events/domain/event_models.dart';
 import 'package:ailurus/features/settings/data/caldav_sync_service.dart';
 import 'package:ailurus/features/settings/data/sync_settings_repository.dart';
+import 'package:ailurus/generated/l10n/app_localizations.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 enum AppThemeMode { system, light, dark }
@@ -217,33 +219,45 @@ class SyncSettingsNotifier extends Notifier<SyncUiState> {
           : 'Running two-way CalDAV sync...',
     );
 
-    final List<EventRecord> localEvents = await ref
-        .read(eventRepositoryProvider)
-        .all();
+    try {
+      final List<EventRecord> localEvents = await ref
+          .read(eventRepositoryProvider)
+          .all();
 
-    final CaldavSyncResult result = await ref
-        .read(caldavSyncServiceProvider)
-        .sync(settings: settings, localEvents: localEvents);
+      final CaldavSyncResult result = await ref
+          .read(caldavSyncServiceProvider)
+          .sync(settings: settings, localEvents: localEvents);
 
-    for (final EventRecord downloaded in result.downloadedEvents) {
-      await ref.read(eventRepositoryProvider).save(downloaded);
+      for (final EventRecord downloaded in result.downloadedEvents) {
+        await ref.read(eventRepositoryProvider).save(downloaded);
+      }
+      for (final EventRecord updated in result.updatedEvents) {
+        await ref.read(eventRepositoryProvider).save(updated);
+      }
+
+      final SyncSettings nextSettings = settings.copyWith(
+        syncedEventIds: result.syncedEventIds,
+        lastSyncAtIso: DateTime.now().toIso8601String(),
+        lastSyncError: result.errors.isEmpty ? null : result.errors.join(' | '),
+        clearLastSyncError: result.errors.isEmpty,
+      );
+      await ref.read(syncSettingsRepositoryProvider).save(nextSettings);
+
+      state = state.copyWith(
+        settings: nextSettings,
+        isSyncing: false,
+        statusMessage: _syncSummary(nextSettings, result),
+      );
+    } catch (_) {
+      final String message = lookupAppLocalizations(
+        Locale(state.settings.languageCode),
+      ).syncFailed;
+      state = state.copyWith(
+        settings: state.settings.copyWith(lastSyncError: message),
+        isSyncing: false,
+        statusMessage: message,
+      );
     }
-    for (final EventRecord updated in result.updatedEvents) {
-      await ref.read(eventRepositoryProvider).save(updated);
-    }
-
-    final SyncSettings nextSettings = settings.copyWith(
-      syncedEventIds: result.syncedEventIds,
-      lastSyncAtIso: DateTime.now().toIso8601String(),
-      lastSyncError: result.errors.isEmpty ? null : result.errors.join(' | '),
-    );
-    await ref.read(syncSettingsRepositoryProvider).save(nextSettings);
-
-    state = state.copyWith(
-      settings: nextSettings,
-      isSyncing: false,
-      statusMessage: _syncSummary(nextSettings, result),
-    );
   }
 
   Future<void> setLanguageCode(String code) async {

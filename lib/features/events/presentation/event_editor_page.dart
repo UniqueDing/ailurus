@@ -1,12 +1,14 @@
 import 'dart:math';
 
 import 'package:ailurus/core/calendar/calendar_type.dart';
+import 'package:ailurus/features/events/application/android_calendar.dart';
 import 'package:ailurus/features/events/application/providers.dart';
 import 'package:ailurus/features/events/domain/event_models.dart';
 import 'package:ailurus/features/events/domain/occurrence_calculator.dart';
 import 'package:ailurus/features/events/presentation/widgets/editor_widgets.dart';
 import 'package:ailurus/l10n/app_texts.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lunar/lunar.dart';
@@ -81,7 +83,6 @@ class _EventEditorPageState extends ConsumerState<EventEditorPage> {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme colorScheme = theme.colorScheme;
-    final bool isDark = theme.brightness == Brightness.dark;
     final AsyncValue<EventRecord?> existing = widget.isEditing
         ? ref.watch(eventByIdProvider(widget.eventId!))
         : const AsyncValue<EventRecord?>.data(null);
@@ -137,7 +138,10 @@ class _EventEditorPageState extends ConsumerState<EventEditorPage> {
                     ? AppTexts.saveChanges(context)
                     : AppTexts.createDate(context),
                 child: FilledButton(
-                  onPressed: _isSaving ? null : _save,
+                  onPressed:
+                      _isSaving || existing.isLoading || existing.hasError
+                      ? null
+                      : _save,
                   style: FilledButton.styleFrom(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 16,
@@ -151,68 +155,62 @@ class _EventEditorPageState extends ConsumerState<EventEditorPage> {
                           height: 18,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : const Icon(Icons.check_rounded, size: 24),
+                      : Text(MaterialLocalizations.of(context).saveButtonLabel),
                 ),
               ),
             ),
           ],
         ),
-        body: DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: <Color>[
-                theme.scaffoldBackgroundColor,
-                colorScheme.surface,
-                colorScheme.secondary.withValues(alpha: isDark ? 0.12 : 0.08),
-              ],
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-            ),
-          ),
-          child: SafeArea(
-            child: existing.when(
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (Object error, StackTrace stackTrace) =>
-                  Center(child: Text(AppTexts.unableLoadEvent(context, error))),
-              data: (EventRecord? record) {
-                if (!_initialized) {
-                  _hydrate(record);
-                }
-                final bool wide = MediaQuery.sizeOf(context).width >= 1100;
-                final bool showRuleOptions =
-                    (_calendarType == CalendarType.chineseLunar &&
-                        (_isLeapMonth || _sourceDay == 30)) ||
-                    (_calendarType == CalendarType.gregorian &&
-                        _sourceMonth == 2 &&
-                        _sourceDay == 29);
-                final bool showLeapMonthPolicy =
-                    _calendarType == CalendarType.chineseLunar && _isLeapMonth;
-                final bool showLunarMissingDayPolicy =
-                    _calendarType == CalendarType.chineseLunar &&
-                    _sourceDay == 30;
-                final bool showFeb29Policy =
-                    _calendarType == CalendarType.gregorian &&
-                    _sourceMonth == 2 &&
-                    _sourceDay == 29;
+        body: SafeArea(
+          child: existing.when(
+            loading: () => const Center(child: CircularProgressIndicator()),
+            error: (Object error, StackTrace stackTrace) =>
+                Center(child: Text(AppTexts.unableLoadEvent(context, error))),
+            data: (EventRecord? record) {
+              if (!_initialized) {
+                _hydrate(record);
+              }
+              final Size viewport = MediaQuery.sizeOf(context);
+              final bool wide =
+                  viewport.width >= 1100 &&
+                  viewport.height >= 480 &&
+                  MediaQuery.textScalerOf(context).scale(1) <= 1.5;
+              final bool showRuleOptions =
+                  (_calendarType == CalendarType.chineseLunar &&
+                      (_isLeapMonth || _sourceDay == 30)) ||
+                  (_calendarType == CalendarType.gregorian &&
+                      _sourceMonth == 2 &&
+                      _sourceDay == 29);
+              final bool showLeapMonthPolicy =
+                  _calendarType == CalendarType.chineseLunar && _isLeapMonth;
+              final bool showLunarMissingDayPolicy =
+                  _calendarType == CalendarType.chineseLunar &&
+                  _sourceDay == 30;
+              final bool showFeb29Policy =
+                  _calendarType == CalendarType.gregorian &&
+                  _sourceMonth == 2 &&
+                  _sourceDay == 29;
 
-                final Widget form = Form(
-                  key: _formKey,
-                  autovalidateMode: AutovalidateMode.onUserInteraction,
-                  child: ListView(
-                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
-                    children: <Widget>[
-                      Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(20),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              Text(
-                                AppTexts.identity(context),
-                                style: theme.textTheme.headlineMedium,
-                              ),
-                              const SizedBox(height: 16),
-                              SegmentedButton<EventType>(
+              final Widget form = Form(
+                key: _formKey,
+                autovalidateMode: AutovalidateMode.onUserInteraction,
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+                  children: <Widget>[
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              AppTexts.identity(context),
+                              style: theme.textTheme.titleLarge,
+                            ),
+                            const SizedBox(height: 16),
+                            SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: SegmentedButton<EventType>(
                                 segments: EventType.values
                                     .map(
                                       (value) => ButtonSegment<EventType>(
@@ -235,134 +233,129 @@ class _EventEditorPageState extends ConsumerState<EventEditorPage> {
                                   _formKey.currentState?.reset();
                                 },
                               ),
-                              const SizedBox(height: 16),
-                              if (_type == EventType.birthday)
-                                TextFormField(
-                                  key: const ValueKey<String>(
-                                    'birthday-name-field',
-                                  ),
-                                  controller: _personController,
-                                  decoration: InputDecoration(
-                                    labelText: '${AppTexts.name(context)} *',
-                                  ),
-                                  validator: (String? value) {
-                                    if ((value ?? '').trim().isEmpty) {
-                                      return AppTexts.birthdayNameRequired(
-                                        context,
-                                      );
-                                    }
-                                    return null;
-                                  },
+                            ),
+                            const SizedBox(height: 16),
+                            if (_type == EventType.birthday)
+                              TextFormField(
+                                key: const ValueKey<String>(
+                                  'birthday-name-field',
                                 ),
-                              if (_type == EventType.birthday)
-                                const SizedBox(height: 12),
-                              if (_type == EventType.anniversary)
-                                TextFormField(
-                                  key: const ValueKey<String>(
-                                    'anniversary-title-field',
-                                  ),
-                                  controller: _titleController,
-                                  decoration: InputDecoration(
-                                    labelText: '${AppTexts.title(context)} *',
-                                  ),
-                                  validator: (String? value) {
-                                    if ((value ?? '').trim().isEmpty) {
-                                      return AppTexts.anniversaryTitleRequired(
-                                        context,
-                                      );
-                                    }
-                                    return null;
-                                  },
+                                controller: _personController,
+                                decoration: InputDecoration(
+                                  labelText: '${AppTexts.name(context)} *',
                                 ),
-                              if (_type == EventType.anniversary) ...<Widget>[
-                                const SizedBox(height: 12),
-                                TextFormField(
-                                  controller: _noteController,
-                                  maxLines: 4,
-                                  decoration: InputDecoration(
-                                    labelText: AppTexts.notes(context),
-                                  ),
+                                validator: (String? value) {
+                                  if ((value ?? '').trim().isEmpty) {
+                                    return AppTexts.birthdayNameRequired(
+                                      context,
+                                    );
+                                  }
+                                  return null;
+                                },
+                              ),
+                            if (_type == EventType.birthday)
+                              const SizedBox(height: 12),
+                            if (_type == EventType.anniversary)
+                              TextFormField(
+                                key: const ValueKey<String>(
+                                  'anniversary-title-field',
                                 ),
-                              ],
-                              if (_type == EventType.birthday) ...<Widget>[
-                                const SizedBox(height: 12),
-                                DropdownField<PersonGender>(
-                                  label: AppTexts.gender(context),
-                                  value: _personGender,
-                                  items: PersonGender.values
-                                      .map(
-                                        (value) =>
-                                            DropdownMenuItem<PersonGender>(
-                                              value: value,
-                                              child: Text(
-                                                AppTexts.personGender(
-                                                  context,
-                                                  value,
-                                                ),
-                                              ),
-                                            ),
-                                      )
-                                      .toList(growable: false),
-                                  onChanged: (PersonGender? value) {
-                                    if (value != null) {
-                                      setState(() => _personGender = value);
-                                    }
-                                  },
+                                controller: _titleController,
+                                decoration: InputDecoration(
+                                  labelText: '${AppTexts.title(context)} *',
                                 ),
-                                const SizedBox(height: 12),
-                                DropdownField<PersonRelationship>(
-                                  label: AppTexts.relationship(context),
-                                  value: _personRelationship,
-                                  items: PersonRelationship.values
-                                      .map(
-                                        (value) =>
-                                            DropdownMenuItem<
-                                              PersonRelationship
-                                            >(
-                                              value: value,
-                                              child: Text(
-                                                AppTexts.personRelationship(
-                                                  context,
-                                                  value,
-                                                ),
-                                              ),
-                                            ),
-                                      )
-                                      .toList(growable: false),
-                                  onChanged: (PersonRelationship? value) {
-                                    if (value != null) {
-                                      setState(
-                                        () => _personRelationship = value,
-                                      );
-                                    }
-                                  },
+                                validator: (String? value) {
+                                  if ((value ?? '').trim().isEmpty) {
+                                    return AppTexts.anniversaryTitleRequired(
+                                      context,
+                                    );
+                                  }
+                                  return null;
+                                },
+                              ),
+                            if (_type == EventType.anniversary) ...<Widget>[
+                              const SizedBox(height: 12),
+                              TextFormField(
+                                controller: _noteController,
+                                maxLines: 4,
+                                decoration: InputDecoration(
+                                  labelText: AppTexts.notes(context),
                                 ),
-                                const SizedBox(height: 12),
-                                TextFormField(
-                                  controller: _noteController,
-                                  maxLines: 4,
-                                  decoration: InputDecoration(
-                                    labelText: AppTexts.notes(context),
-                                  ),
-                                ),
-                              ],
+                              ),
                             ],
-                          ),
+                            if (_type == EventType.birthday) ...<Widget>[
+                              const SizedBox(height: 12),
+                              DropdownField<PersonGender>(
+                                label: AppTexts.gender(context),
+                                value: _personGender,
+                                items: PersonGender.values
+                                    .map(
+                                      (value) => DropdownMenuItem<PersonGender>(
+                                        value: value,
+                                        child: Text(
+                                          AppTexts.personGender(context, value),
+                                        ),
+                                      ),
+                                    )
+                                    .toList(growable: false),
+                                onChanged: (PersonGender? value) {
+                                  if (value != null) {
+                                    setState(() => _personGender = value);
+                                  }
+                                },
+                              ),
+                              const SizedBox(height: 12),
+                              DropdownField<PersonRelationship>(
+                                label: AppTexts.relationship(context),
+                                value: _personRelationship,
+                                items: PersonRelationship.values
+                                    .map(
+                                      (value) =>
+                                          DropdownMenuItem<PersonRelationship>(
+                                            value: value,
+                                            child: Text(
+                                              AppTexts.personRelationship(
+                                                context,
+                                                value,
+                                              ),
+                                            ),
+                                          ),
+                                    )
+                                    .toList(growable: false),
+                                onChanged: (PersonRelationship? value) {
+                                  if (value != null) {
+                                    setState(() => _personRelationship = value);
+                                  }
+                                },
+                              ),
+                              const SizedBox(height: 12),
+                              TextFormField(
+                                controller: _noteController,
+                                maxLines: 4,
+                                decoration: InputDecoration(
+                                  labelText: AppTexts.notes(context),
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                       ),
-                      const SizedBox(height: 16),
-                      Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(20),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              Text(
-                                AppTexts.dateSource(context),
-                                style: theme.textTheme.headlineMedium,
-                              ),
-                              const SizedBox(height: 16),
-                              SegmentedButton<CalendarType>(
+                    ),
+                    const SizedBox(height: 16),
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              AppTexts.dateSource(context),
+                              style: theme.textTheme.titleLarge,
+                            ),
+                            const SizedBox(height: 16),
+                            SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: SegmentedButton<CalendarType>(
                                 segments: CalendarType.values
                                     .map(
                                       (value) => ButtonSegment<CalendarType>(
@@ -386,101 +379,121 @@ class _EventEditorPageState extends ConsumerState<EventEditorPage> {
                                   });
                                 },
                               ),
+                            ),
+                            const SizedBox(height: 16),
+                            DateSelectors(
+                              calendarType: _calendarType,
+                              sourceYear: _sourceYear,
+                              sourceMonth: _sourceMonth,
+                              sourceDay: _sourceDay,
+                              isLeapMonth: _isLeapMonth,
+                              onYearChanged: (int? value) => setState(() {
+                                _sourceYear = value;
+                                _normalizeLunarSelection();
+                              }),
+                              onMonthChanged: (int value) => setState(() {
+                                _sourceMonth = value.abs();
+                                _isLeapMonth = value < 0;
+                                _normalizeLunarSelection();
+                              }),
+                              onDayChanged: (int value) =>
+                                  setState(() => _sourceDay = value),
+                            ),
+                            if (showRuleOptions) ...<Widget>[
                               const SizedBox(height: 16),
-                              DateSelectors(
+                              PolicySelectors(
                                 calendarType: _calendarType,
-                                sourceYear: _sourceYear,
-                                sourceMonth: _sourceMonth,
-                                sourceDay: _sourceDay,
-                                isLeapMonth: _isLeapMonth,
-                                onYearChanged: (int? value) => setState(() {
-                                  _sourceYear = value;
-                                  _normalizeLunarSelection();
-                                }),
-                                onMonthChanged: (int value) => setState(() {
-                                  _sourceMonth = value.abs();
-                                  _isLeapMonth = value < 0;
-                                  _normalizeLunarSelection();
-                                }),
-                                onDayChanged: (int value) =>
-                                    setState(() => _sourceDay = value),
-                              ),
-                              if (showRuleOptions) ...<Widget>[
-                                const SizedBox(height: 16),
-                                PolicySelectors(
-                                  calendarType: _calendarType,
-                                  showLeapMonthPolicy: showLeapMonthPolicy,
-                                  showLunarMissingDayPolicy:
-                                      showLunarMissingDayPolicy,
-                                  showFeb29Policy: showFeb29Policy,
-                                  lunarLeapMonthPolicy: _lunarLeapMonthPolicy,
-                                  lunarMissingDayPolicy: _lunarMissingDayPolicy,
-                                  feb29Policy: _feb29Policy,
-                                  onLunarLeapMonthPolicyChanged:
-                                      (LunarLeapMonthPolicy value) => setState(
-                                        () => _lunarLeapMonthPolicy = value,
-                                      ),
-                                  onLunarMissingDayPolicyChanged:
-                                      (LunarMissingDayPolicy value) => setState(
-                                        () => _lunarMissingDayPolicy = value,
-                                      ),
-                                  onFeb29PolicyChanged: (Feb29Policy value) =>
-                                      setState(() => _feb29Policy = value),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(20),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              Text(
-                                AppTexts.reminders(context),
-                                style: theme.textTheme.headlineMedium,
-                              ),
-                              const SizedBox(height: 12),
-                              ReminderSelector(
-                                selectedOffsets: _reminderOffsets,
-                                selectedTime: _normalizedReminderTime(),
-                                onChanged: (Set<int> offsets) {
-                                  setState(() => _reminderOffsets = offsets);
-                                },
-                                onTimeChanged: (String value) {
-                                  setState(() => _reminderTime = value);
-                                },
+                                showLeapMonthPolicy: showLeapMonthPolicy,
+                                showLunarMissingDayPolicy:
+                                    showLunarMissingDayPolicy,
+                                showFeb29Policy: showFeb29Policy,
+                                lunarLeapMonthPolicy: _lunarLeapMonthPolicy,
+                                lunarMissingDayPolicy: _lunarMissingDayPolicy,
+                                feb29Policy: _feb29Policy,
+                                onLunarLeapMonthPolicyChanged:
+                                    (LunarLeapMonthPolicy value) => setState(
+                                      () => _lunarLeapMonthPolicy = value,
+                                    ),
+                                onLunarMissingDayPolicyChanged:
+                                    (LunarMissingDayPolicy value) => setState(
+                                      () => _lunarMissingDayPolicy = value,
+                                    ),
+                                onFeb29PolicyChanged: (Feb29Policy value) =>
+                                    setState(() => _feb29Policy = value),
                               ),
                             ],
-                          ),
+                          ],
                         ),
-                      ),
-                      const SizedBox(height: 16),
-                      if (!wide) PreviewCard(record: _draftRecord(record)),
-                    ],
-                  ),
-                );
-                if (!wide) {
-                  return form;
-                }
-
-                return Row(
-                  children: <Widget>[
-                    Expanded(flex: 7, child: form),
-                    Expanded(
-                      flex: 4,
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(0, 16, 20, 20),
-                        child: PreviewRail(record: _draftRecord(record)),
                       ),
                     ),
+                    const SizedBox(height: 16),
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              AppTexts.reminders(context),
+                              style: theme.textTheme.titleLarge,
+                            ),
+                            if (ref
+                                .watch(androidCalendarProvider)
+                                .isSupported) ...[
+                              const SizedBox(height: 8),
+                              Text(
+                                AppTexts.androidCalendarReminderHint(context),
+                              ),
+                            ],
+                            if (_reminderOffsets.isEmpty) ...[
+                              const SizedBox(height: 8),
+                              Text(
+                                AppTexts.androidCalendarNoReminders(context),
+                              ),
+                            ],
+                            const SizedBox(height: 12),
+                            ReminderSelector(
+                              selectedOffsets: _reminderOffsets,
+                              selectedTime: _normalizedReminderTime(),
+                              onChanged: (Set<int> offsets) {
+                                setState(() => _reminderOffsets = offsets);
+                              },
+                              onTimeChanged: (String value) {
+                                setState(() => _reminderTime = value);
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    if (!wide) PreviewCard(record: _draftRecord(record)),
                   ],
-                );
-              },
-            ),
+                ),
+              );
+              if (!wide) {
+                return form;
+              }
+
+              return Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1160),
+                  child: Row(
+                    key: const ValueKey('journal-editor-wide'),
+                    children: <Widget>[
+                      Expanded(flex: 7, child: form),
+                      Expanded(
+                        flex: 4,
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(0, 16, 20, 20),
+                          child: PreviewRail(record: _draftRecord(record)),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
           ),
         ),
       ),
@@ -574,7 +587,7 @@ class _EventEditorPageState extends ConsumerState<EventEditorPage> {
     if (_isSaving) {
       return;
     }
-    if (!_formKey.currentState!.validate()) {
+    if (_formKey.currentState?.validate() != true) {
       return;
     }
 
@@ -582,37 +595,78 @@ class _EventEditorPageState extends ConsumerState<EventEditorPage> {
       _isSaving = true;
     });
 
-    final EventRecord? existing = widget.isEditing
-        ? await ref.read(eventByIdProvider(widget.eventId!).future)
-        : null;
-
-    if (widget.isEditing && existing == null) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(AppTexts.eventMissing(context))));
-      }
-      return;
-    }
-
-    final EventRecord draft = _draftRecord(existing);
     try {
-      const OccurrenceCalculator().describe(draft, DateTime.now());
-    } on InvalidLunarDateException {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(AppTexts.invalidLunar(context))));
-      }
-      return;
-    }
+      final EventRecord? existing = widget.isEditing
+          ? await ref.read(eventByIdProvider(widget.eventId!).future)
+          : null;
 
-    try {
+      if (widget.isEditing && existing == null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(AppTexts.eventMissing(context))),
+          );
+        }
+        return;
+      }
+
+      final EventRecord draft = _draftRecord(existing);
+      try {
+        const OccurrenceCalculator().describe(draft, DateTime.now());
+      } on InvalidLunarDateException {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(AppTexts.invalidLunar(context))),
+          );
+        }
+        return;
+      }
+
+      final calendar = ref.read(androidCalendarProvider);
       await ref.read(eventRepositoryProvider).save(draft);
       _initialSnapshotKey = _currentSnapshotKey();
       _allowExitWithoutPrompt = true;
+      String? calendarError;
+      try {
+        await calendar.upsert(draft);
+      } on PlatformException catch (error) {
+        calendarError = error.code;
+      } catch (_) {
+        calendarError = 'unknown';
+      }
       if (mounted) {
+        final messenger = ScaffoldMessenger.of(context);
+        final router = GoRouter.of(context);
+        final settingsLabel = AppTexts.settings(context);
+        final warning = switch (calendarError) {
+          'reminder_limit' => AppTexts.androidCalendarReminderLimit(context),
+          'reminders_unsupported' =>
+            AppTexts.androidCalendarRemindersUnsupported(context),
+          'invalid_reminder_time' =>
+            AppTexts.androidCalendarInvalidReminderTime(context),
+          'permission_denied' => AppTexts.androidCalendarSavePermission(
+            context,
+          ),
+          _ => AppTexts.androidCalendarSaveWarning(context),
+        };
         context.pop();
+        if (calendarError != null) {
+          messenger.showSnackBar(
+            SnackBar(
+              content: Text(warning),
+              duration: const Duration(seconds: 9),
+              action: SnackBarAction(
+                label: settingsLabel,
+                onPressed: () => router.push('/settings'),
+              ),
+            ),
+          );
+        }
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppTexts.eventSaveFailed(context))),
+        );
       }
     } finally {
       if (mounted) {

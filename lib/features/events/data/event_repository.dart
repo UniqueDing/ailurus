@@ -7,7 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 class EventRepository {
-  EventRepository();
+  EventRepository({String? storagePath}) : _storagePath = storagePath;
 
   static const int _schemaVersion = 1;
 
@@ -16,6 +16,7 @@ class EventRepository {
   final Map<String, EventRecord> _items = <String, EventRecord>{};
   Future<void>? _initFuture;
   String? _storagePath;
+  Future<void> _mutationTail = Future<void>.value();
 
   Stream<List<EventRecord>> watchEvents() {
     return Stream<List<EventRecord>>.multi((multi) {
@@ -23,8 +24,8 @@ class EventRepository {
           .then((_) {
             multi.add(_sortedValues());
           })
-          .catchError((_) {
-            multi.add(_sortedValues());
+          .catchError((Object error, StackTrace stackTrace) {
+            multi.addError(error, stackTrace);
           });
 
       final StreamSubscription<List<EventRecord>> subscription = _controller
@@ -39,18 +40,30 @@ class EventRepository {
     return _items[id];
   }
 
-  Future<void> save(EventRecord record) async {
-    await _ensureInitialized();
-    _items[record.id] = record;
-    await _persist();
-    _controller.add(_sortedValues());
-  }
+  Future<void> save(EventRecord record) => _mutate((items) {
+    items[record.id] = record;
+  });
 
-  Future<void> delete(String id) async {
-    await _ensureInitialized();
-    _items.remove(id);
-    await _persist();
-    _controller.add(_sortedValues());
+  Future<void> delete(String id) => _mutate((items) {
+    items.remove(id);
+  });
+
+  Future<void> _mutate(void Function(Map<String, EventRecord>) change) {
+    final Future<void> operation = _mutationTail.then((_) async {
+      await _ensureInitialized();
+      final Map<String, EventRecord> next = Map<String, EventRecord>.of(_items);
+      change(next);
+      await _persist(next);
+      _items
+        ..clear()
+        ..addAll(next);
+      _controller.add(_sortedValues());
+    });
+    _mutationTail = operation.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return operation;
   }
 
   Future<List<EventRecord>> all() async {
@@ -69,55 +82,57 @@ class EventRepository {
   }
 
   Future<void> _ensureInitialized() {
-    return _initFuture ??= _loadFromDisk();
+    return _initFuture ??= _loadFromDisk().catchError((
+      Object error,
+      StackTrace stackTrace,
+    ) {
+      _initFuture = null;
+      Error.throwWithStackTrace(error, stackTrace);
+    });
   }
 
   Future<void> _loadFromDisk() async {
-    try {
+    if (_storagePath == null) {
       final Directory directory = await getApplicationSupportDirectory();
       _storagePath = p.join(directory.path, 'events.json');
-      final File file = File(_storagePath!);
-      if (!await file.exists()) {
-        return;
-      }
-
-      final String content = await file.readAsString();
-      if (content.trim().isEmpty) {
-        return;
-      }
-
-      final Object? decoded = jsonDecode(content);
-      if (decoded is Map<String, Object?>) {
-        final Object? data = decoded['data'];
-        if (data is List<Object?>) {
-          for (final Object? item in data) {
-            final EventRecord? record = EventRecord.fromJson(item);
-            if (record != null) {
-              _items[record.id] = record;
-            }
-          }
-        }
-      } else if (decoded is List<Object?>) {
-        for (final Object? item in decoded) {
-          final EventRecord? record = EventRecord.fromJson(item);
-          if (record != null) {
-            _items[record.id] = record;
-          }
-        }
-      }
-    } catch (_) {
-      _storagePath = null;
     }
-  }
-
-  Future<void> _persist() async {
-    final String? storagePath = _storagePath;
-    if (storagePath == null) {
+    final File file = File(_storagePath!);
+    final String content;
+    try {
+      content = await file.readAsString();
+    } on PathNotFoundException {
       return;
     }
+    final Object? decoded = jsonDecode(content);
+    final List<Object?> data;
+    if (decoded is Map<String, Object?>) {
+      if (decoded['data'] is! List<Object?> ||
+          (decoded.containsKey('schemaVersion') &&
+              decoded['schemaVersion'] != _schemaVersion)) {
+        throw const FormatException('Invalid or unsupported event data');
+      }
+      data = decoded['data']! as List<Object?>;
+    } else if (decoded is List<Object?>) {
+      data = decoded;
+    } else {
+      throw const FormatException('Invalid event data');
+    }
+    final Map<String, EventRecord> loaded = <String, EventRecord>{};
+    for (final Object? item in data) {
+      final EventRecord? record = EventRecord.fromJson(item);
+      if (record == null || loaded.containsKey(record.id)) {
+        throw const FormatException('Invalid event record');
+      }
+      loaded[record.id] = record;
+    }
+    _items.addAll(loaded);
+  }
+
+  Future<void> _persist(Map<String, EventRecord> values) async {
+    final String storagePath = _storagePath!;
 
     final File file = File(storagePath);
-    final List<Map<String, Object?>> items = _items.values
+    final List<Map<String, Object?>> items = values.values
         .map((EventRecord item) => item.toJson())
         .toList();
     final Map<String, Object?> payload = <String, Object?>{
