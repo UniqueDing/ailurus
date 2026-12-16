@@ -119,9 +119,13 @@ jobs:
             abi="${pair#*:}"
             test -s "$apk"
             certs="$("$apksigner" verify --print-certs "$apk")"
-            mapfile -t digests < <(printf '%s\n' "$certs" | sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-fA-F]+)$/\1/p')
+            mapfile -t digests < <(printf '%s\n' "$certs" | tr -d '\r' | sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-fA-F]{64})[[:space:]]*$/\1/p')
             [[ "${#digests[@]}" -eq 1 && "${digests[0],,}" == "$expected" ]] || {
               echo "Unexpected signer set for $apk" >&2
+              printf 'Expected SHA-256: %s; extracted signer digests: %s\n' "$expected" "${#digests[@]}" >&2
+              if (( ${#digests[@]} > 0 )); then
+                printf 'Observed SHA-256: %s\n' "${digests[@]}" >&2
+              fi
               exit 1
             }
             badging="$("$aapt" dump badging "$apk")"
