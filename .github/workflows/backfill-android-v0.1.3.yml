@@ -1,0 +1,171 @@
+name: Backfill Android v0.1.3
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: backfill-android-v0.1.3
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    environment: release
+    env:
+      # Verified against both published v0.1.2 APKs.
+      EXPECTED_SIGNER_SHA256: '05d2774fd63286fc766ed1f37df8ff31f8db0b6b488fb49aa456c76c0f29e67a'
+    steps:
+      - name: Checkout release commit
+        uses: actions/checkout@v4
+        with:
+          ref: 100340267e4fa94f48136f63f9e64d6f5361d0cc
+          persist-credentials: false
+
+      - name: Verify baseline and release commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SIGNER_SHA256" =~ ^[0-9a-fA-F]{64}$ ]] || {
+            echo "Verified baseline signer fingerprint has not been configured." >&2
+            exit 1
+          }
+          [[ "$(git rev-parse HEAD)" == 100340267e4fa94f48136f63f9e64d6f5361d0cc ]]
+          refs="$(git ls-remote --tags origin 'refs/tags/v0.1.3' 'refs/tags/v0.1.3^{}')"
+          tag_commit="$(printf '%s\n' "$refs" | awk '$2 == "refs/tags/v0.1.3^{}" {print $1}')"
+          if [[ -z "$tag_commit" ]]; then
+            tag_commit="$(printf '%s\n' "$refs" | awk '$2 == "refs/tags/v0.1.3" {print $1}')"
+          fi
+          [[ "$tag_commit" == 100340267e4fa94f48136f63f9e64d6f5361d0cc ]]
+          gh release view v0.1.3 --json tagName --jq '.tagName == "v0.1.3"' | grep -qx true
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.4'
+          cache: true
+
+      - name: Get dependencies
+        run: flutter pub get
+
+      - name: Build signed Android APKs
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f android/release-keystore.jks android/key.properties' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/release-keystore.jks
+          test -s android/release-keystore.jks
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          def property_value(name):
+              value = os.environ[name]
+              if not value or "\n" in value or "\r" in value:
+                  raise ValueError(f"Missing or invalid {name}")
+              encoded = value.encode("utf-16-be")
+              result = []
+              for index in range(0, len(encoded), 2):
+                  unit = int.from_bytes(encoded[index:index + 2], "big")
+                  char = chr(unit)
+                  if unit < 32 or unit > 126:
+                      result.append(f"\\u{unit:04x}")
+                  else:
+                      result.append("\\" + char if char in "\\:= #!" else char)
+              return "".join(result)
+
+          values = {
+              "storePassword": property_value("ANDROID_STORE_PASSWORD"),
+              "keyPassword": property_value("ANDROID_KEY_PASSWORD"),
+              "keyAlias": property_value("ANDROID_KEY_ALIAS"),
+              "storeFile": "release-keystore.jks",
+          }
+          Path("android/key.properties").write_text(
+              "".join(f"{key}={value}\n" for key, value in values.items()),
+              encoding="utf-8",
+          )
+          PY
+          flutter build apk --release --target-platform android-arm64,android-x64 --split-per-abi
+
+      - name: Verify signatures, package and version
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools_version="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -V | tail -n 1)"
+          apksigner="$ANDROID_HOME/build-tools/$tools_version/apksigner"
+          aapt="$ANDROID_HOME/build-tools/$tools_version/aapt"
+          test -x "$apksigner" && test -x "$aapt"
+          expected="${EXPECTED_SIGNER_SHA256,,}"
+          for pair in 'app-arm64-v8a-release.apk:arm64-v8a' 'app-x86_64-release.apk:x86_64'; do
+            apk="build/app/outputs/flutter-apk/${pair%%:*}"
+            abi="${pair#*:}"
+            test -s "$apk"
+            certs="$("$apksigner" verify --print-certs "$apk")"
+            mapfile -t digests < <(printf '%s\n' "$certs" | sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-fA-F]+)$/\1/p')
+            [[ "${#digests[@]}" -eq 1 && "${digests[0],,}" == "$expected" ]] || {
+              echo "Unexpected signer set for $apk" >&2
+              exit 1
+            }
+            badging="$("$aapt" dump badging "$apk")"
+            [[ "$badging" == *"package: name='com.example.ailurus' "* ]]
+            [[ "$badging" == *"versionName='0.1.3'"* ]]
+            printf '%s\n' "$badging" | grep -Fx "native-code: '$abi'"
+          done
+
+      - name: Prepare exact assets and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk dist/ailurus-android-0.1.3-arm64.apk
+          cp build/app/outputs/flutter-apk/app-x86_64-release.apk dist/ailurus-android-0.1.3-amd64.apk
+          cd dist
+          sha256sum ailurus-android-0.1.3-arm64.apk > ailurus-android-0.1.3-arm64.apk.sha256
+          sha256sum ailurus-android-0.1.3-amd64.apk > ailurus-android-0.1.3-amd64.apk.sha256
+          sha256sum --check ./*.sha256
+
+      - name: Recheck tag and upload only missing Android assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          refs="$(git ls-remote --tags origin 'refs/tags/v0.1.3' 'refs/tags/v0.1.3^{}')"
+          tag_commit="$(printf '%s\n' "$refs" | awk '$2 == "refs/tags/v0.1.3^{}" {print $1}')"
+          if [[ -z "$tag_commit" ]]; then
+            tag_commit="$(printf '%s\n' "$refs" | awk '$2 == "refs/tags/v0.1.3" {print $1}')"
+          fi
+          [[ "$tag_commit" == 100340267e4fa94f48136f63f9e64d6f5361d0cc ]]
+          existing="$(gh release view v0.1.3 --json assets --jq '.assets[].name')"
+          assets=(
+            ailurus-android-0.1.3-arm64.apk
+            ailurus-android-0.1.3-arm64.apk.sha256
+            ailurus-android-0.1.3-amd64.apk
+            ailurus-android-0.1.3-amd64.apk.sha256
+          )
+          for asset in "${assets[@]}"; do
+            test -s "dist/$asset"
+            if grep -Fxq "$asset" <<< "$existing"; then
+              echo "Refusing to replace existing asset: $asset" >&2
+              exit 1
+            fi
+          done
+          gh release upload v0.1.3 "${assets[@]/#/dist/}"
