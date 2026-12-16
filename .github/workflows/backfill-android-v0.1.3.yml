@@ -60,6 +60,10 @@ jobs:
       - name: Get dependencies
         run: flutter pub get
 
+      - name: Install known APK verification tools
+        shell: bash
+        run: sdkmanager 'build-tools;36.0.0'
+
       - name: Build signed Android APKs
         shell: bash
         env:
@@ -109,9 +113,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tools_version="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -V | tail -n 1)"
-          apksigner="$ANDROID_HOME/build-tools/$tools_version/apksigner"
-          aapt="$ANDROID_HOME/build-tools/$tools_version/aapt"
+          apksigner="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          aapt="$ANDROID_HOME/build-tools/36.0.0/aapt"
           test -x "$apksigner" && test -x "$aapt"
           expected="${EXPECTED_SIGNER_SHA256,,}"
           for pair in 'app-arm64-v8a-release.apk:arm64-v8a' 'app-x86_64-release.apk:x86_64'; do
@@ -126,6 +129,7 @@ jobs:
               if (( ${#digests[@]} > 0 )); then
                 printf 'Observed SHA-256: %s\n' "${digests[@]}" >&2
               fi
+              printf '%s\n' "$certs" | grep -Ei 'SHA.?256|number of signers' >&2 || true
               exit 1
             }
             badging="$("$aapt" dump badging "$apk")"
