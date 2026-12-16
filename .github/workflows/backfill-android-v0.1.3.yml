@@ -62,7 +62,35 @@ jobs:
 
       - name: Install known APK verification tools
         shell: bash
-        run: sdkmanager 'build-tools;36.0.0'
+        run: |
+          set -euo pipefail
+          : "${ANDROID_HOME:?ANDROID_HOME must point to the Android SDK}"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          if [[ ! -x "$tools/apksigner" || ! -x "$tools/aapt" ]]; then
+            sdkmanager=""
+            for candidate in "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager; do
+              if [[ -x "$candidate" ]]; then
+                sdkmanager="$candidate"
+                break
+              fi
+            done
+            if [[ -z "$sdkmanager" ]]; then
+              sdkmanager="$(command -v sdkmanager || true)"
+            fi
+            if [[ -z "$sdkmanager" || ! -x "$sdkmanager" ]]; then
+              echo "Android sdkmanager not found in SDK command-line tools or PATH." >&2
+              exit 1
+            fi
+            echo "Installing build-tools 36.0.0 using $sdkmanager"
+            "$sdkmanager" --sdk_root="$ANDROID_HOME" 'build-tools;36.0.0'
+          fi
+          if [[ ! -x "$tools/apksigner" || ! -x "$tools/aapt" ]]; then
+            echo "Required apksigner or aapt is missing or not executable under $tools." >&2
+            exit 1
+          fi
+          echo "Using APK verification tools from $tools"
+          "$tools/apksigner" version
+          "$tools/aapt" version
 
       - name: Build signed Android APKs
         shell: bash
